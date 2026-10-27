@@ -822,7 +822,7 @@ let EMP={};
 async function loadEmployees(){const{data,error}=await sb.from('employees_public').select('employee_id,name,photo_url,team_id');if(error)throw error;data.forEach(e=>EMP[e.employee_id]={name:e.name,photo:e.photo_url,team_id:e.team_id});}
 
 // ── ตัวเลือกทีม (null = ทั้งหมด) · กรองฝั่ง client จาก EMP[id].team_id ──
-let TEAMS=[],curTeam=null;
+let TEAMS=[],curTeam=null,TEAMS_READY=Promise.resolve();   // TEAMS_READY: ป้ายวันทำงานรายทีมรอชื่อทีมก่อน
 const teamMatch=a=>curTeam==null||(EMP[a.id]&&EMP[a.id].team_id===curTeam);
 async function loadTeams(){
   const{data,error}=await sb.from('teams').select('id,name,color').order('sort_order');
@@ -849,24 +849,36 @@ function renderTeamSel(){
   }));
 }
 
-// ── วันหยุด: อาทิตย์ตัดอัตโนมัติ + วันหยุดประจำปีจากตาราง holidays · ใช้คิด "วันทำงาน" ───
-let HOLIDAYS=new Set(), EXPECT_WD=0;
-async function loadHolidays(){ const{data,error}=await sb.from('holidays').select('d'); if(!error&&data) HOLIDAYS=new Set(data.map(x=>x.d)); }
-const ymdOf=iso=>new Date(iso).toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
-// จำนวนวันทำงานในช่วง (ไม่ใช่อาทิตย์ + ไม่ใช่วันหยุด) · ไม่นับอนาคต (cap ที่วันนี้)
-function expectedWorkDays(r){
+// ── วันหยุด: อาทิตย์ตัดอัตโนมัติ + วันหยุดจากตาราง holidays · ใช้คิด "วันทำงาน" ───
+// holidays.team_ids = null → หยุดทุกทีม · [1,2,3] → หยุดเฉพาะทีมนั้น (เช่น outing/เทรนนิ่ง ต.ค. 2026 ลำพูนไม่ร่วม)
+/* WD-CALC-START (tests/workdays.test.js ดึงช่วงนี้ไปรัน) */
+let HOLIDAYS=new Map(), HOL_LOADED=false, EXPECT_WD={};     // EXPECT_WD = {team_id: วันทำงานของรอบ}
+const isHoliday=(d,team)=>{ if(!HOLIDAYS.has(d)) return false; const t=HOLIDAYS.get(d); return t==null || t.includes(team); };
+// จำนวนวันทำงานในช่วงของทีมหนึ่ง (ไม่ใช่อาทิตย์ + ไม่ใช่วันหยุดของทีมนั้น) · ไม่นับอนาคต (cap ที่วันนี้)
+function expectedWorkDays(r,team){
   let cur=ymdOf(r.start), endY=ymdOf(r.end);
   const cap=addYMD(todayYMD(),1); if(endY>cap) endY=cap;
   let n=0;
   while(cur<endY){
     const dow=new Date(cur+'T12:00:00+07:00').toLocaleDateString('en-US',{timeZone:'Asia/Bangkok',weekday:'short'});
-    if(dow!=='Sun' && !HOLIDAYS.has(cur)) n++;
+    if(dow!=='Sun' && !isHoliday(cur,team)) n++;
     cur=addYMD(cur,1);
   }
   return n;
 }
-// มาครบทุกวันทำงานของรอบ → ติดดาว (เฉพาะโหมดรอบเดือน)
-function perfect(a){ return curRange==='cycle' && EXPECT_WD>0 && a.workDays>=EXPECT_WD; }
+// ป้ายข้างชื่อรอบ: ทุกทีมเท่ากัน → "22 วันทำงาน" · ไม่เท่ากัน → ค่าส่วนใหญ่ + ทีมที่ต่าง เช่น "22 วันทำงาน (ลำพูน-OTHER-01 24)"
+function wdLabel(exp,names){
+  const ids=Object.keys(exp); if(!ids.length) return '';
+  const cnt={}; ids.forEach(t=>cnt[exp[t]]=(cnt[exp[t]]||0)+1);
+  const main=+Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||b-a)[0];
+  const diff=ids.filter(t=>exp[t]!==main).map(t=>`${names[t]||'ทีม '+t} ${exp[t]}`);
+  return main+' วันทำงาน'+(diff.length?` (${diff.join(' · ')})`:'');
+}
+/* WD-CALC-END */
+async function loadHolidays(){ const{data,error}=await sb.from('holidays').select('d,team_ids'); if(!error&&data){ HOLIDAYS=new Map(data.map(x=>[x.d,x.team_ids])); HOL_LOADED=true; } }
+const ymdOf=iso=>new Date(iso).toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
+// มาครบทุกวันทำงานของรอบ (ของทีมตัวเอง) → ติดดาว (เฉพาะโหมดรอบเดือน)
+function perfect(a){ const e=EXPECT_WD[EMP[a.id]&&EMP[a.id].team_id]; return curRange==='cycle' && e>0 && a.workDays>=e; }
 
 const baht=n=>Math.round(n).toLocaleString('en-US');
 const nf=baht;   // ตัวเลขทั่วไป (มี , คั่นหลัก #,##0) — ใช้กับทุกตัวเลขที่ไม่ใช่ talktime
@@ -932,16 +944,18 @@ async function load(silent){
   if(!silent) showLoading(true);
   try{
     if(!Object.keys(EMP).length)await loadEmployees();
-    if(!HOLIDAYS.size)await loadHolidays();
+    if(!HOL_LOADED)await loadHolidays();
     const {data,error}=await sb.rpc('dashboard_agg',{p_start:r.start,p_end:r.end});
     if(error)throw error;
     if(seq!==_loadSeq)return;            // มี load ใหม่กว่าแล้ว → ทิ้งผลเก่า
     AGG=(data||[]).map(a=>({id:a.employee_id,calls:a.calls,answered:a.answered,talk:Number(a.talk)||0,qual:a.qual,
       bills:a.bills,paidBills:a.paid_bills,sales:Number(a.sales)||0,upcnt:a.upcnt,upsum:Number(a.upsum)||0,days:a.active_days||1,
       workTalk:Number(a.work_talk)||0,workCalls:a.work_calls||0,workDays:a.work_days||0,workAns:a.work_answered||0}));
-    EXPECT_WD=expectedWorkDays(r);
+    const teamIds=[...new Set(Object.values(EMP).map(e=>e.team_id).filter(t=>t!=null))];
+    EXPECT_WD=Object.fromEntries(teamIds.map(t=>[t,expectedWorkDays(r,t)]));
     if(curRange==='cycle'){
-      document.getElementById('rangeLabel').textContent=r.label+' · '+EXPECT_WD+' วันทำงาน';
+      await TEAMS_READY;
+      document.getElementById('rangeLabel').textContent=r.label+' · '+wdLabel(EXPECT_WD,Object.fromEntries(TEAMS.map(t=>[t.id,t.name])));
       const ck=cycleKey(+cYear.value,+cMonth.value);
       const [rv,lv,tv]=await Promise.all([loadReturns(ck),loadLeaves(ck),loadTargets(ck)]);   // ตีกลับ + วันลา + เป้ารอบนี้
       if(seq!==_loadSeq)return;
@@ -1653,7 +1667,7 @@ document.addEventListener('click',e=>{ if(periodEl.classList.contains('open') &&
 matchMedia('(max-width:700px)').addEventListener('change',()=>{ if(window.__dashUnlocked){ try{ renderRank(); }catch(e){} } });
 
 // บูตเฉพาะเมื่อปลดล็อกรหัสผ่านแล้ว (gate ด้านบนเป็นคนสั่ง) — ไม่ดึงข้อมูลก่อนใส่รหัส
-function boot(){ loadTeams(); load(); }
+function boot(){ TEAMS_READY=loadTeams(); load(); }
 window.__startDash=boot;
 if(window.__dashUnlocked)boot();
 </script>
