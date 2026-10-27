@@ -1361,6 +1361,9 @@ document.getElementById('incExport').addEventListener('click',exportIncentive);
 document.getElementById('incModal').addEventListener('click',e=>{ if(e.target.id==='incModal') closeInc(); });
 
 // ===== Export → เลือกหมวดเอง → Excel ชีตเดียว (แต่ละหมวด = 1 คอลัมน์ ค่าตรงๆ · เรียงตามรหัส) =====
+/* EXP-CALC-START (tests/export-perday.test.js ดึงช่วงนี้ไปรัน) */
+// /วัน: โหมดรอบเดือน = ลอจิกเดียวกับ incentive (work_* ÷ วันทำงาน · ไม่นับอาทิตย์/วันหยุดของทีม · วันลาไม่มีสาย = ไม่นับ) · โหมดอื่น = ÷ วันที่มีสายทั้งหมด (เดิม)
+const perDay=(a,work,all)=>curRange==='cycle' ? (a.workDays?a[work]/a.workDays:0) : (a.days?a[all]/a.days:0);
 const EXPORT_METRICS=[   // ค่าหลักของแต่ละหมวด (cyc:true = เฉพาะโหมดรอบเดือน)
   {key:'sales',  title:'ยอดขาย (฿)',    t:'money', cyc:false, g:a=>a.sales},
   {key:'target', title:'% เป้า',         t:'pct',   cyc:true,  g:a=>{const t=TARGETS_VIEW[a.id]||0; return t?a.sales/t*100:0;}},
@@ -1369,12 +1372,13 @@ const EXPORT_METRICS=[   // ค่าหลักของแต่ละหม�
   {key:'answer', title:'รับสาย %',       t:'pct',   cyc:false, g:a=>a.calls?a.answered/a.calls*100:0},
   {key:'aov',    title:'AOV (฿)',        t:'money', cyc:false, g:a=>a.paidBills?a.sales/a.paidBills:0},
   {key:'upsell', title:'ยอดอัพเซล (฿)',  t:'money', cyc:false, g:a=>a.upsum},
-  {key:'talkday',title:'Talktime/วัน',   t:'time',  cyc:true, md:true, g:a=>a.days?a.talk/a.days:0},
-  {key:'callday',title:'สาย/วัน',        t:'num1',  cyc:true, md:true, g:a=>a.days?a.calls/a.days:0},
-  {key:'ansday', title:'รับสาย/วัน',      t:'num1',  cyc:true, md:true, g:a=>a.days?a.answered/a.days:0},
+  {key:'talkday',title:'Talktime/วัน',   t:'time',  cyc:true, md:true, g:a=>perDay(a,'workTalk','talk')},
+  {key:'callday',title:'สาย/วัน',        t:'num1',  cyc:true, md:true, g:a=>perDay(a,'workCalls','calls')},
+  {key:'ansday', title:'รับสาย/วัน',      t:'num1',  cyc:true, md:true, g:a=>perDay(a,'workAns','answered')},
   {key:'returns',title:'ยอดตีกลับ (฿)',  t:'money', cyc:true,  g:a=>RETURNS_VIEW[a.id]||0},
   {key:'leave',  title:'วันลา (วัน)',     t:'days',  cyc:true,  g:a=>LEAVE_VIEW[a.id]||0},
 ];
+/* EXP-CALC-END */
 let expOrder=[];   // ลำดับหมวดตามที่กดเลือก (คุมลำดับคอลัมน์ในไฟล์)
 function availMetrics(){ const r=getRange(); const md=r&&isMultiDay(r); return EXPORT_METRICS.filter(m=>!m.cyc||curRange==='cycle'||(m.md&&md)); }
 function closeExp(){ document.getElementById('expModal').classList.remove('on'); document.body.classList.remove('modal-open'); }
@@ -1424,13 +1428,15 @@ async function doExport(){
     const wb=new ExcelJS.Workbook(); wb.creator='CRM Dashboard';
     const thin={style:'thin',color:{argb:'FFCBD5E1'}}, border={top:thin,left:thin,bottom:thin,right:thin};
     const fmtOf={money:'#,##0',int:'#,##0',num1:'#,##0.0',pct:'0"%"',days:'0.##'};
+    const cyc=curRange==='cycle';   // รอบเดือน → มีคอลัมน์วันทำงานของแต่ละคนเสมอ (ตัวหารของ /วัน)
     const cols=[{h:'ลำดับ',t:'idx'},{h:'รหัส',t:'code'},{h:'ชื่อ',t:'name'},{h:'ทีม',t:'team'},
+                ...(cyc?[{h:'วันทำงาน',t:'int',g:a=>a.workDays||0}]:[]),
                 ...metrics.map(m=>({h:m.title,t:m.t,g:m.g}))], N=cols.length;
     const ws=wb.addWorksheet('รายงาน',{views:[{state:'frozen',ySplit:3}]});
     ws.columns=cols.map(c=>({width: c.t==='name'?22:(c.t==='team'?12:(c.t==='idx'?6:(c.t==='code'?8:15)))}));
     ws.mergeCells(1,1,1,N); const c1=ws.getCell(1,1); c1.value='รายงานรวม   ·   '+rangeLabel;
     c1.font={bold:true,size:14,color:{argb:'FFFFFFFF'}}; c1.alignment={vertical:'middle',indent:1}; c1.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F172A'}}; ws.getRow(1).height=28;
-    ws.mergeCells(2,1,2,N); const c2=ws.getCell(2,1); c2.value='ทุกคนในทีมที่เลือก · เรียงตามรหัสพนักงาน · '+sorted.length+' คน';
+    ws.mergeCells(2,1,2,N); const c2=ws.getCell(2,1); c2.value='ทุกคนในทีมที่เลือก · เรียงตามรหัสพนักงาน · '+sorted.length+' คน'+(cyc?' · วันทำงาน = วันที่มีสาย (ไม่นับอาทิตย์/วันหยุดของทีม · วันลาไม่นับ) · /วัน ÷ วันทำงาน (เหมือน incentive)':'');
     c2.font={size:10,italic:true,color:{argb:'FF475569'}}; c2.alignment={vertical:'middle',indent:1}; ws.getRow(2).height=18;
     const hr=ws.getRow(3); cols.forEach((c,i)=>hr.getCell(i+1).value=c.h);
     hr.eachCell(c=>{ c.font={bold:true,size:10,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}}; c.alignment={vertical:'middle',horizontal:'center',wrapText:true}; c.border=border; }); hr.height=26;
