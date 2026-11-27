@@ -700,9 +700,9 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding:24px 16px;f
   <div class="inc-card">
     <div class="inc-head"><h3>🎁 ตรวจสอบ Incentive <span id="incCycle"></span></h3><button id="incExport" class="inc-export" title="ดาวน์โหลด Excel" disabled>⬇️ Excel</button><button id="incClose" title="ปิด">✕</button></div>
     <div class="inc-rule">
-      <div class="inc-crit"><span>🗓️ On Time · ลาไม่เกิน 2 วัน</span><span>📞 รับสายเฉลี่ย ≥ 50 สาย/วัน</span><span>⏱️ Talktime เฉลี่ย ≥ 100 นาที/วัน</span></div>
+      <div class="inc-crit" id="incCrit"><span>🗓️ On Time · ลาไม่เกิน 2 วัน</span><span>📞 รับสายเฉลี่ย ≥ 50 สาย/วัน</span><span>⏱️ Talktime เฉลี่ย ≥ 100 นาที/วัน</span></div>
       <div class="inc-tiers-wrap"><table class="inc-tiers" id="incTiers"></table></div>
-      <div class="inc-note" style="padding:0;border:0">*ขั้นกำหนดจากยอดขายสุทธิของรอบนี้ (ยอดขาย + อัพเซล − ตีกลับ) · ได้เงินเฉพาะหมวดที่ผ่าน · ต่ำกว่า 150,000 ไม่ได้ incentive · เกณฑ์ตามประกาศ 9/2569</div>
+      <div class="inc-note" style="padding:0;border:0">*ขั้นกำหนดจากยอดขายสุทธิของรอบนี้ (ยอดขาย + อัพเซล − ตีกลับ) · ได้เงินเฉพาะหมวดที่ผ่าน · ต่ำกว่า 150,000 ไม่ได้ incentive · <span id="incRuleSrc">เกณฑ์ตามประกาศ 9/2569</span></div>
       <div class="inc-live" id="incLive">⏳ รอบยังไม่จบ · ตัวเลขยังไม่สุดท้าย</div>
     </div>
     <div class="inc-summary" id="incSummary"></div>
@@ -1235,7 +1235,9 @@ cMonth.addEventListener('change',applyCycle);
 
 // ── Incentive popup: คิด incentive ประจำรอบเดือน (ประกาศ 9/2569 · เกณฑ์ฟิกในระบบ · ใช้ค่าของรอบเดียวกัน) ──
 /* INC-CALC-START — ฟังก์ชันล้วน (ไม่แตะ DOM) · tests/incentive-calc.test.js ดึงช่วงนี้ไปรัน */
-const INC_RULE={maxLeave:2, minAnsPerDay:50, minTalkMinPerDay:100};   // On Time ลา ≤ 2 วัน · รับสาย ≥ 50/วัน · talktime ≥ 100 นาที/วัน
+const INC_RULE={maxLeave:2, minAnsPerDay:50, minTalkMinPerDay:100};   // ประกาศ 9/2569 (รอบ 2026-10 ลงไป) · On Time ลา ≤ 2 วัน · รับสาย ≥ 50/วัน · talktime ≥ 100 นาที/วัน
+const INC_RULE_FROM=[{from:'2026-11', rule:{maxLeave:2, minAnsPerDay:50, minTalkMinPerDay:110}}];   // 2026-11-27 เจ้านาย: เกณฑ์ incentive = KPI (50 สาย/110 นาที ตั้งแต่รอบ 2026-11) · รอบเก่าคงเดิม
+function incRule(cycle){ let r=INC_RULE; for(const x of INC_RULE_FROM) if(cycle&&cycle>=x.from) r=x.rule; return r; }
 const INC_TIERS=[   // ขั้นตามยอดขายสุทธิ (≥ min) · เงินแต่ละหมวด (บาท) · เรียงจากขั้นสูงลงต่ำ
   {tier:6, min:400000, sales:2500, ontime:500, ans:500, talk:500},
   {tier:5, min:350000, sales:2000, ontime:500, ans:500, talk:500},
@@ -1244,13 +1246,14 @@ const INC_TIERS=[   // ขั้นตามยอดขายสุทธิ (�
   {tier:2, min:200000, sales:500,  ontime:500, ans:500, talk:500},
   {tier:1, min:150000, sales:0,    ontime:300, ans:300, talk:300},
 ];
-function incCalc(p){   // p={sales,upsell,returns,leave,workDays,workAns,workTalk(วินาที)} → ขั้น + เงินแต่ละหมวด
+function incCalc(p){   // p={sales,upsell,returns,leave,workDays,workAns,workTalk(วินาที),cycle('YYYY-MM' เลือกเกณฑ์)} → ขั้น + เงินแต่ละหมวด
+  const R=incRule(p.cycle);
   const net=Math.max(0,(+p.sales||0)+(+p.upsell||0)-(+p.returns||0));
   const t=INC_TIERS.find(x=>net>=x.min)||null;   // <150,000 = ไม่มีขั้น
   const wd=+p.workDays||0, ansPD=wd?(+p.workAns||0)/wd:0, talkPD=wd?(+p.workTalk||0)/wd:0;   // เฉลี่ยต่อวันทำงาน (ไม่ปัด)
-  const passOn=(+p.leave||0)<=INC_RULE.maxLeave, passAns=wd>0&&ansPD>=INC_RULE.minAnsPerDay, passTalk=wd>0&&talkPD>=INC_RULE.minTalkMinPerDay*60;
+  const passOn=(+p.leave||0)<=R.maxLeave, passAns=wd>0&&ansPD>=R.minAnsPerDay, passTalk=wd>0&&talkPD>=R.minTalkMinPerDay*60;
   const pay={sales:t?t.sales:0, ontime:t&&passOn?t.ontime:0, ans:t&&passAns?t.ans:0, talk:t&&passTalk?t.talk:0};
-  return {net, tier:t?t.tier:0, ansPD, talkPD, passOn, passAns, passTalk, pay, amt:pay.sales+pay.ontime+pay.ans+pay.talk};
+  return {net, tier:t?t.tier:0, ansPD, talkPD, passOn, passAns, passTalk, pay, amt:pay.sales+pay.ontime+pay.ans+pay.talk, rule:R};
 }
 /* INC-CALC-END */
 let incShowZero=false, incData=null;   // ข้อมูลล่าสุดสำหรับ export
@@ -1261,10 +1264,15 @@ function renderIncTiers(){
     +[...INC_TIERS].reverse().map(t=>{   // แต่ละขั้น = ยอดสุทธิ ≥ min (จนถึงขั้นถัดไป) · โชว์สั้น "150,000+" ให้พอดีจอมือถือ
       return `<tr><td>${t.tier} · ${baht(t.min)}+</td><td>${t.sales?baht(t.sales):'–'}</td><td>${baht(t.ontime)}</td><td>${baht(t.ans)}</td><td>${baht(t.talk)}</td><td>${baht(t.sales+t.ontime+t.ans+t.talk)}</td></tr>`; }).join('');
 }
+const incCycleKey=()=>cycleKey(+cYear.value,+cMonth.value);   // รอบที่ดูอยู่ (เลือกเกณฑ์ incentive)
+function renderIncCrit(){ const R=incRule(incCycleKey());
+  document.getElementById('incCrit').innerHTML=`<span>🗓️ On Time · ลาไม่เกิน ${R.maxLeave} วัน</span><span>📞 รับสายเฉลี่ย ≥ ${R.minAnsPerDay} สาย/วัน</span><span>⏱️ Talktime เฉลี่ย ≥ ${R.minTalkMinPerDay} นาที/วัน</span>`;
+  document.getElementById('incRuleSrc').textContent=R===INC_RULE?'เกณฑ์ตามประกาศ 9/2569':'เกณฑ์ = KPI (รับสาย/talktime ตั้งแต่รอบ พ.ย. 2569)'; }
 function renderIncentive(){
+  const ck=incCycleKey();
   const allRows=AGG.filter(teamMatch).map(a=>{
     const sales=a.sales||0, up=a.upsum||0, ret=RETURNS_VIEW[a.id]||0, leave=LEAVE_VIEW[a.id]||0;   // ค่าของรอบที่ดูทั้งหมด · วันลาไม่กรอก = 0
-    const c=incCalc({sales,upsell:up,returns:ret,leave,workDays:a.workDays,workAns:a.workAns,workTalk:a.workTalk});
+    const c=incCalc({sales,upsell:up,returns:ret,leave,workDays:a.workDays,workAns:a.workAns,workTalk:a.workTalk,cycle:ck});
     return {a,sales,up,ret,leave,...c};
   }).sort(byEmpId);
   const earners=allRows.filter(r=>r.amt>0), zeros=allRows.filter(r=>r.amt===0);
@@ -1297,7 +1305,7 @@ function closeInc(){ document.getElementById('incModal').classList.remove('on');
 function openIncentive(){   // ใช้ AGG + ตีกลับ + วันลา ของรอบที่ดู (โหลดไว้แล้วตอน load) → คิดได้ทันที
   document.getElementById('incCycle').textContent=document.getElementById('rangeLabel').textContent;
   incShowZero=false;
-  renderIncTiers();
+  renderIncTiers(); renderIncCrit();
   document.getElementById('incModal').classList.add('on');
   document.body.classList.add('modal-open');   // ล็อกพื้นหลังไม่ให้เลื่อน
   renderIncentive();
@@ -1326,7 +1334,7 @@ async function exportIncentive(){
     ws.mergeCells(1,1,1,N); const c1=ws.getCell(1,1); c1.value='รายงาน INCENTIVE   ·   '+cycleLabel+(live?'   ·   รอบยังไม่จบ (ตัวเลขยังไม่สุดท้าย)':'');
     c1.font={bold:true,size:15,color:{argb:'FFFFFFFF'}}; c1.alignment={vertical:'middle',indent:1}; c1.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F172A'}}; ws.getRow(1).height=30;
     ws.mergeCells(2,1,2,N); const c2=ws.getCell(2,1);
-    c2.value=`เกณฑ์ (ประกาศ 9/2569): On Time ลา ≤ ${INC_RULE.maxLeave} วัน · รับสายเฉลี่ย ≥ ${INC_RULE.minAnsPerDay} สาย/วัน · Talktime เฉลี่ย ≥ ${INC_RULE.minTalkMinPerDay} นาที/วัน  |  ขั้นจากยอดขายสุทธิ = ยอดขาย + อัพเซล − ตีกลับ (รอบเดียวกัน) · ได้เฉพาะหมวดที่ผ่าน`;
+    const R=incRule(incCycleKey()); c2.value=`เกณฑ์ (${R===INC_RULE?'ประกาศ 9/2569':'= KPI ตั้งแต่รอบ พ.ย. 2569'}): On Time ลา ≤ ${R.maxLeave} วัน · รับสายเฉลี่ย ≥ ${R.minAnsPerDay} สาย/วัน · Talktime เฉลี่ย ≥ ${R.minTalkMinPerDay} นาที/วัน  |  ขั้นจากยอดขายสุทธิ = ยอดขาย + อัพเซล − ตีกลับ (รอบเดียวกัน) · ได้เฉพาะหมวดที่ผ่าน`;
     c2.font={size:10,italic:true,color:{argb:'FF475569'}}; c2.alignment={vertical:'middle',indent:1}; ws.getRow(2).height=20;
     const hr=ws.getRow(3); headers.forEach((h,i)=>hr.getCell(i+1).value=h);
     hr.eachCell(c=>{ c.font={bold:true,size:10,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}}; c.alignment={vertical:'middle',horizontal:'center',wrapText:true}; c.border=border; }); hr.height=30;

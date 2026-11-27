@@ -4,7 +4,7 @@ const fs=require('fs'), path=require('path'), assert=require('assert');
 const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 const m=html.match(/\/\* INC-CALC-START[^\n]*\*\/([\s\S]*?)\/\* INC-CALC-END \*\//);
 assert(m,'ไม่พบช่วง INC-CALC ใน index.html');
-const {incCalc,INC_TIERS,INC_RULE}=new Function(m[1]+';return {incCalc,INC_TIERS,INC_RULE};')();
+const {incCalc,INC_TIERS,INC_RULE,incRule,INC_RULE_FROM}=new Function(m[1]+';return {incCalc,INC_TIERS,INC_RULE,incRule,INC_RULE_FROM};')();
 let n=0; const t=(name,fn)=>{ fn(); n++; console.log('✓',name); };
 const OK={leave:0,workDays:20,workAns:50*20,workTalk:100*60*20};   // ผ่านทั้ง 3 เกณฑ์พอดี
 const BAD={leave:3,workDays:20,workAns:49*20,workTalk:99*60*20};
@@ -46,4 +46,17 @@ t('ยอดสุทธิ = ยอด + อัพ − ตีกลับ · �
   assert.strictEqual(incCalc({sales:'250000',upsell:null,returns:undefined}).tier,3);
 });
 t('ตาราง INC_TIERS เรียงสูง→ต่ำ และ min ไม่ซ้ำ',()=>{ for(let i=1;i<INC_TIERS.length;i++) assert(INC_TIERS[i-1].min>INC_TIERS[i].min); assert.deepStrictEqual(INC_RULE,{maxLeave:2,minAnsPerDay:50,minTalkMinPerDay:100}); });
+t('เกณฑ์ตามรอบ: ≤2026-10 = 100 นาที · ตั้งแต่ 2026-11 = 110 นาที (= KPI) · ไม่ส่งรอบ = เดิม',()=>{
+  assert.strictEqual(incRule('2026-10').minTalkMinPerDay,100); assert.strictEqual(incRule(undefined).minTalkMinPerDay,100);
+  assert.strictEqual(incRule('2026-11').minTalkMinPerDay,110); assert.strictEqual(incRule('2026-12').minTalkMinPerDay,110); assert.strictEqual(incRule('2027-01').minTalkMinPerDay,110);
+  assert.strictEqual(incRule('2026-11').minAnsPerDay,50); assert.strictEqual(incRule('2026-11').maxLeave,2);
+});
+t('talktime 105 นาที/วัน: รอบ ต.ค. ผ่าน · รอบ พ.ย. ไม่ผ่าน · 110:00 พอดีผ่าน · 109:59 ไม่ผ่าน',()=>{
+  const p={sales:200000,workDays:1,workAns:50,leave:0};
+  assert.strictEqual(incCalc({...p,workTalk:105*60,cycle:'2026-10'}).passTalk,true);
+  assert.strictEqual(incCalc({...p,workTalk:105*60,cycle:'2026-11'}).passTalk,false);
+  assert.strictEqual(incCalc({...p,workTalk:110*60,cycle:'2026-11'}).passTalk,true);
+  assert.strictEqual(incCalc({...p,workTalk:110*60-1,cycle:'2026-12'}).passTalk,false);
+  assert.strictEqual(incCalc({...p,workTalk:105*60,cycle:'2026-11'}).amt,1500);   // ขั้น 2: ยอดขาย 500 + On Time 500 + รับสาย 500 · talktime 0
+});
 console.log(`\nผ่านทั้งหมด ${n} ชุด`);
